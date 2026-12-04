@@ -5,17 +5,17 @@ of at most ten eligible game ids (under 25,000 total visits) to
 /output/<id>.out. A game is picked when the forecaster expects it to pass
 100,000 visits within the 30 days after the snapshot.
 
-Method: for each eligible game, robust features are computed from its 14
-daily visit counts and its metadata (a winsorized log-linear trend so one
-spike day cannot fake growth, recent level, favorites share, session
-length, age, spike-decay signals), and a logistic regression fitted on the
-contest's 12 public practice snapshots turns them into a breakout
-probability. Games are ranked by that probability. Only games clearing a
-probability threshold are listed, at least three when any game clears the
-gate, and brand-new launches are only listed in weeks where the whole
-platform is drifting up. When no game looks like a breakout (or the week
-is drifting down), the answer is an empty list: on a week where nothing
-breaks out, any pick scores zero and an empty list scores full marks.
+How it forecasts: for every eligible game it builds robust features from
+its 14 daily visit counts and its metadata. One-day spikes are tamed by
+capping each daily count at three times the game's median daily count
+before any trend is fitted, so a single huge day cannot fake growth. A
+logistic regression fitted on the contest's 12 public practice snapshots
+turns the features into a breakout probability, and games are ranked by
+it. Brand-new launches only make the list in weeks where the whole
+platform is drifting up, and when no game looks like a breakout (or the
+week is drifting down) the answer is an empty list: on a week where
+nothing breaks out any pick scores zero and an empty list scores full
+marks.
 
 Pure standard library, no network, no randomness: the output is a pure
 function of the input, so repeated runs are byte-identical.
@@ -24,13 +24,12 @@ function of the input, so repeated runs are byte-identical.
 import json
 import math
 import os
-import statistics
 import sys
 
-# Logistic-regression parameters fitted on the 12 public practice
-# snapshots (leave-one-case-out: 88/96 dev points, 11 of 12 cases at or
-# above the 0.4 bar). Features are standardized with the means and
-# standard deviations below before the weights apply.
+# Logistic-regression parameters, fitted on the contest's 12 public
+# practice snapshots (leave-one-case-out: 88/96 dev points, 11 of 12
+# cases at or above the 0.4 bar). Features are standardized with the
+# means and standard deviations below before the weights apply.
 FEATURES = [
     "log_level", "rate", "rate7", "log_last3", "log_lastday",
     "log_visits", "log_fav", "sess", "log_age", "nz", "young",
@@ -38,40 +37,31 @@ FEATURES = [
     "young_x_drift", "young_x_lastday", "decay", "tail_slope",
 ]
 WEIGHTS = [
-    0.6195795220694996, 0.275511096867668, -0.05524864071053705,
-    0.21776392885943016, 0.40157839259592604, 0.22485940575786256,
-    0.5193506358619155, 0.18202046950764544, -0.16904090232388364,
-    0.0566169661231374, 0.01363677236326503, -0.3324817483931693,
-    -0.1303978309097113, -0.21574572794386618, 0.3591739985399539,
-    0.8660419813320741, 0.19189040993968817, 0.06758012241608079,
-    -0.46613932416959497, -0.08164569609905996,
+    0.952209, 0.193726, 0.002884, 0.133159, 0.622562,
+    0.396889, 0.67654, 0.246244, -0.334066, -0.135905,
+    0.032154, -0.358222, -0.148263, -0.502214, 0.388393,
+    1.260121, 0.413087, -0.044449, -0.875717, -0.254186,
 ]
-INTERCEPT = -5.078322654017647
+INTERCEPT = -6.428988
 MEANS = {
-    "log_level": 4.631453409890013, "rate": 0.012414477542242772,
-    "rate7": 0.01998997695237343, "log_last3": 4.681771836602874,
-    "log_lastday": 4.696691057957081, "log_visits": 8.059431624644283,
-    "log_fav": -2.98945641777236, "sess": 1.3898709677419354,
-    "log_age": 3.572774634027272, "nz": 0.8522580645161291,
-    "young": 0.12731182795698925, "log_spike": 0.6779396458949926,
-    "mono": 0.4556823487146068, "growth": 1.0822966348687055,
-    "drift": 1.2361409386922013, "rate_x_nz": 0.01106067141193984,
-    "young_x_drift": 0.15551296212753818,
-    "young_x_lastday": 0.7388117940211031, "decay": 0.5256841402985932,
-    "tail_slope": 0.002640202340286729,
+    "log_level": 4.633919, "rate": 0.012631, "rate7": 0.01999,
+    "log_last3": 4.681772, "log_lastday": 4.696691,
+    "log_visits": 8.059432, "log_fav": -2.989456, "sess": 1.389871,
+    "log_age": 3.572775, "nz": 0.852258, "young": 0.127312,
+    "log_spike": 0.648472, "mono": 0.455682, "growth": 1.082297,
+    "drift": 1.236141, "rate_x_nz": 0.01127,
+    "young_x_drift": 0.155513, "young_x_lastday": 0.738812,
+    "decay": 0.525684, "tail_slope": 0.00264,
 }
 SDS = {
-    "log_level": 1.5371925641759563, "rate": 0.0838945430911095,
-    "rate7": 0.1170863096863966, "log_last3": 1.5891628910820608,
-    "log_lastday": 1.6147923656720873, "log_visits": 1.3163214084674824,
-    "log_fav": 0.5262923477725426, "sess": 0.7748135707201971,
-    "log_age": 1.581743115502804, "nz": 0.2876971381497694,
-    "young": 0.3333219561013634, "log_spike": 0.802604264262213,
-    "mono": 0.19391496972317454, "growth": 1.9300752872984623,
-    "drift": 0.21216732530204657, "rate_x_nz": 0.0628302591239019,
-    "young_x_drift": 0.41353856481890816,
-    "young_x_lastday": 1.9693267234741012, "decay": 0.6288553460729005,
-    "tail_slope": 0.17631413386969672,
+    "log_level": 1.538804, "rate": 0.084246, "rate7": 0.117086,
+    "log_last3": 1.589163, "log_lastday": 1.614792,
+    "log_visits": 1.316321, "log_fav": 0.526292, "sess": 0.774814,
+    "log_age": 1.581743, "nz": 0.287697, "young": 0.333322,
+    "log_spike": 0.798512, "mono": 0.193915, "growth": 1.930075,
+    "drift": 0.212167, "rate_x_nz": 0.063258,
+    "young_x_drift": 0.413539, "young_x_lastday": 1.969327,
+    "decay": 0.628855, "tail_slope": 0.176314,
 }
 
 # Decision rule (tuned on the practice snapshots).
@@ -85,8 +75,18 @@ ELIGIBLE_MAX_VISITS = 25000
 MAX_PICKS = 10
 
 
+def _median(values):
+    ordered = sorted(values)
+    m = len(ordered)
+    if m == 0:
+        return 0
+    if m % 2:
+        return ordered[m // 2]
+    return (ordered[m // 2 - 1] + ordered[m // 2]) / 2.0
+
+
 def _log_slope(points):
-    """Slope of a log-linear fit over (day index, value) points."""
+    """Slope of a log-linear least-squares fit over (day, value) points."""
     if len(points) < 2:
         return 0.0
     xs = [p[0] for p in points]
@@ -110,7 +110,7 @@ def game_features(game, drift):
     n = len(daily)
     pts = [(i, v) for i, v in enumerate(daily) if v > 0]
     vals = [v for _, v in pts]
-    med = statistics.median(vals) if vals else 0
+    med = _median(vals)
     cap = 3.0 * med if med else 0
     capped = [(i, min(v, cap)) for i, v in pts]
     if len(capped) >= 2:
@@ -177,10 +177,13 @@ def rank_snapshot(snapshot):
     games = snapshot.get("games") or []
     if not games:
         return []
-    n = len(games[0]["daily_visits"])
+    usable = [g for g in games if g.get("daily_visits")]
+    if not usable:
+        return []
+    n = len(usable[0]["daily_visits"])
     half = max(n // 2, 1)
-    first_sum = sum(sum(g["daily_visits"][:half]) for g in games)
-    second_sum = sum(sum(g["daily_visits"][n - half:]) for g in games)
+    first_sum = sum(sum(g["daily_visits"][:half]) for g in usable)
+    second_sum = sum(sum(g["daily_visits"][n - half:]) for g in usable)
     drift = second_sum / max(first_sum, 1)
     scored = []
     for game in games:
@@ -188,7 +191,7 @@ def rank_snapshot(snapshot):
             if game["visits"] >= ELIGIBLE_MAX_VISITS:
                 continue
             feats = game_features(game, drift)
-        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        except (KeyError, TypeError, ValueError, ZeroDivisionError, IndexError):
             continue
         prob = breakout_probability(feats)
         young = feats["young"] == 1.0
